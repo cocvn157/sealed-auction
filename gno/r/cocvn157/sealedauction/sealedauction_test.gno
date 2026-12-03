@@ -26,8 +26,7 @@ func assertPanics(t *testing.T, label string, fn func()) {
 	}
 }
 
-func setUser(addr address, ugnot int64) {
-	testing.SetRealm(testing.NewUserRealm(addr))
+func prepSend(addr address, ugnot int64) {
 	testing.SetOriginCaller(addr)
 	if ugnot > 0 {
 		coins := chain.NewCoins(chain.NewCoin("ugnot", ugnot))
@@ -44,7 +43,8 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 	commitEnd := h + 10
 	revealEnd := h + 20
 
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	roundID := CreateAuction(
 		cross(cur),
 		"Treasury Validator Slot #4",
@@ -62,23 +62,28 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 	bobHash := ComputeCommitment(bobAddr.String(), roundID, 310000, "bob-salt-7722")
 	carolHash := ComputeCommitment(carolAddr.String(), roundID, 500000, "carol-grief-3344")
 
-	setUser(sellerAddr, 200000)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 200000)
 	assertPanics(t, "seller self-bid", func() {
 		CommitBid(cross(cur), roundID, aliceHash)
 	})
 
 	// Alice commits 500,000 ugnot for a 420,000 bid; Bob commits 350,000 for 310,000; Carol commits 150,000 and never reveals
-	setUser(aliceAddr, 500000)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 500000)
 	CommitBid(cross(cur), roundID, aliceHash)
 
-	setUser(bobAddr, 350000)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 350000)
 	CommitBid(cross(cur), roundID, bobHash)
 
-	setUser(carolAddr, 150000)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 150000)
 	CommitBid(cross(cur), roundID, carolHash)
 
 	// Premature reveal during commit window must panic
-	setUser(aliceAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 0)
 	assertPanics(t, "premature reveal", func() {
 		RevealBid(cross(cur), roundID, 420000, "alice-salt-9911")
 	})
@@ -93,7 +98,8 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 
 	// Valid reveals for Alice and Bob; Carol skips reveal
 	RevealBid(cross(cur), roundID, 420000, "alice-salt-9911")
-	setUser(bobAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 0)
 	RevealBid(cross(cur), roundID, 310000, "bob-salt-7722")
 
 	// Settle before revealEndHeight must panic
@@ -103,12 +109,14 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 
 	// Move past revealEndHeight -> late reveal must fail; Settle succeeds
 	testing.SkipHeights(10)
-	setUser(carolAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 0)
 	assertPanics(t, "late reveal after revealEndHeight", func() {
 		RevealBid(cross(cur), roundID, 500000, "carol-grief-3344")
 	})
 
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	winner, clearing := SettleAuction(cross(cur), roundID)
 	if winner != aliceAddr {
 		t.Fatalf("expected Alice winner, got %s", winner.String())
@@ -127,7 +135,8 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 
 	// Alice withdraws 190,000 excess; second withdraw must panic
 	aliceBefore := banker.NewReadonlyBanker().GetCoin(aliceAddr, "ugnot")
-	setUser(aliceAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 0)
 	aliceRefund := WithdrawRefund(cross(cur), roundID)
 	if aliceRefund != 190000 {
 		t.Fatalf("expected Alice refund 190000, got %d", aliceRefund)
@@ -141,19 +150,22 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 	})
 
 	// Bob withdraws full 350,000; Carol forfeited cannot withdraw
-	setUser(bobAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 0)
 	bobRefund := WithdrawRefund(cross(cur), roundID)
 	if bobRefund != 350000 {
 		t.Fatalf("expected Bob refund 350000, got %d", bobRefund)
 	}
-	setUser(carolAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 0)
 	assertPanics(t, "forfeited Carol withdraw", func() {
 		WithdrawRefund(cross(cur), roundID)
 	})
 
 	// Seller claims 310,000 clearing + 150,000 forfeited = 460,000
 	sellerBefore := banker.NewReadonlyBanker().GetCoin(sellerAddr, "ugnot")
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	proceeds := ClaimProceeds(cross(cur), roundID)
 	if proceeds != 460000 {
 		t.Fatalf("expected seller proceeds 460000, got %d", proceeds)
@@ -184,7 +196,8 @@ func TestForwardVickreyCommitRevealForfeitAndWithdraw(cur realm, t *testing.T) {
 func TestSingleBidderReserveFallbackAndDeterministicTieBreak(cur realm, t *testing.T) {
 	// 1. Single bidder fallback clears at reserveUgnot
 	h := runtime.ChainHeight()
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	singleID := CreateAuction(
 		cross(cur),
 		"Single Bidder Reserve Lot",
@@ -198,27 +211,32 @@ func TestSingleBidderReserveFallbackAndDeterministicTieBreak(cur realm, t *testi
 	)
 
 	aliceHash := ComputeCommitment(aliceAddr.String(), singleID, 400000, "single-salt-1111")
-	setUser(aliceAddr, 400000)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 400000)
 	CommitBid(cross(cur), singleID, aliceHash)
 
 	testing.SkipHeights(6)
-	setUser(aliceAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 0)
 	RevealBid(cross(cur), singleID, 400000, "single-salt-1111")
 
 	testing.SkipHeights(5)
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	w1, c1 := SettleAuction(cross(cur), singleID)
 	if w1 != aliceAddr || c1 != 250000 {
 		t.Fatalf("expected single-bidder fallback to reserve 250000 for Alice, got %s / %d", w1.String(), c1)
 	}
-	setUser(aliceAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(aliceAddr))
+	prepSend(aliceAddr, 0)
 	if ref := WithdrawRefund(cross(cur), singleID); ref != 150000 {
 		t.Fatalf("expected Alice excess refund 150000, got %d", ref)
 	}
 
 	// 2. Reverse procurement auction with deterministic tie-breaking (earliest RevealSeq wins)
 	h2 := runtime.ChainHeight()
-	setUser(sellerAddr, 600000)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 600000)
 	revID := CreateAuction(
 		cross(cur),
 		"Gno Indexer Audit Procurement",
@@ -234,38 +252,46 @@ func TestSingleBidderReserveFallbackAndDeterministicTieBreak(cur realm, t *testi
 	bobTieHash := ComputeCommitment(bobAddr.String(), revID, 380000, "bob-tie-salt-88")
 	carolTieHash := ComputeCommitment(carolAddr.String(), revID, 380000, "carol-tie-salt-99")
 
-	setUser(bobAddr, 50000)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 50000)
 	CommitBid(cross(cur), revID, bobTieHash)
-	setUser(carolAddr, 50000)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 50000)
 	CommitBid(cross(cur), revID, carolTieHash)
 
 	testing.SkipHeights(6)
 	// Carol reveals BEFORE Bob -> Carol must win tie-break at RevealSeq=1
-	setUser(carolAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 0)
 	RevealBid(cross(cur), revID, 380000, "carol-tie-salt-99")
-	setUser(bobAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 0)
 	RevealBid(cross(cur), revID, 380000, "bob-tie-salt-88")
 
 	testing.SkipHeights(5)
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	w2, c2 := SettleAuction(cross(cur), revID)
 	if w2 != carolAddr || c2 != 380000 {
 		t.Fatalf("expected Carol tie-break win at 380000, got %s / %d", w2.String(), c2)
 	}
 
 	// Both suppliers recover full 50,000 anti-griefing bond; Carol claims 380,000 procurement payment; buyer recovers 220,000 surplus
-	setUser(carolAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(carolAddr))
+	prepSend(carolAddr, 0)
 	if rC := WithdrawRefund(cross(cur), revID); rC != 50000 {
 		t.Fatalf("expected Carol bond refund 50000, got %d", rC)
 	}
 	if pC := ClaimProceeds(cross(cur), revID); pC != 380000 {
 		t.Fatalf("expected Carol procurement payout 380000, got %d", pC)
 	}
-	setUser(bobAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(bobAddr))
+	prepSend(bobAddr, 0)
 	if rB := WithdrawRefund(cross(cur), revID); rB != 50000 {
 		t.Fatalf("expected Bob bond refund 50000, got %d", rB)
 	}
-	setUser(sellerAddr, 0)
+	testing.SetRealm(testing.NewUserRealm(sellerAddr))
+	prepSend(sellerAddr, 0)
 	if pS := ClaimProceeds(cross(cur), revID); pS != 220000 {
 		t.Fatalf("expected Buyer surplus refund 220000, got %d", pS)
 	}
